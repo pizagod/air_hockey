@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Air Hockey Game</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            font-family: Arial, sans-serif;
+        }
+
+
+
+        canvas {
+            border: 5px solid #fff;
+            background: linear-gradient(90deg, #1a1a1a 0%, #2d2d2d 100%);
+            cursor: none;
+            display: block;
+            box-shadow: 0 0 30px rgba(0, 0, 0, 0.5);
+        }
+
+        #scoreBoard {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            display: flex;
+            gap: 60px;
+            font-size: 32px;
+            color: white;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.7);
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        #gameContainer {
+            position: relative;
+        }
+
+        .scoreContainer {
+            text-align: center;
+        }
+
+        .scoreLabel {
+            font-size: 16px;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+        }
+
+        .score {
+            font-size: 48px;
+            color: #00ff00;
+        }
+
+        #message {
+            font-size: 24px;
+            color: #ffff00;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.7);
+            min-height: 30px;
+            text-transform: uppercase;
+        }
+
+        #instructions {
+            color: white;
+            font-size: 14px;
+            text-align: center;
+            margin-top: 20px;
+            opacity: 0.8;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <h1 style="color: white; text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.7);">AIR HOCKEY</h1>
+        
+        <div id="scoreBoard">
+            <div class="scoreContainer">
+                <div class="scoreLabel">Player</div>
+                <div class="score" id="playerScore">0</div>
+            </div>
+            <div class="scoreContainer">
+                <div class="scoreLabel">Robot</div>
+                <div class="score" id="robotScore">0</div>
+            </div>
+        </div>
+
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+        <div id="message"></div>
+
+        <div id="instructions">
+            <p>Player: Move paddle with MOUSE or TOUCH to control the paddle</p>
+            <p>Hold/Touch to keep paddle visible. Release to hide it.</p>
+            <p>Keep paddle in middle for 2 seconds = Robot scores 1 point</p>
+            <p>First to 9 points wins!</p>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const messageDisplay = document.getElementById('message');
+
+        // Game constants
+        const PADDLE_WIDTH = 15;
+        const PADDLE_HEIGHT = 100;
+        const PUCK_RADIUS = 8;
+        const PADDLE_SPEED = 6;
+        const WINNING_SCORE = 9;
+        const MIDDLE_TIME_THRESHOLD = 2000; // 2 seconds in milliseconds
+
+        // Game state
+        let game = {
+            puck: {
+                x: canvas.width / 2,
+                y: canvas.height / 2,
+                vx: 5,
+                vy: 5,
+                radius: PUCK_RADIUS,
+                scored: false
+            },
+            player: {
+                x: 20,
+                y: canvas.height / 2 - PADDLE_HEIGHT / 2,
+                width: PADDLE_WIDTH,
+                height: PADDLE_HEIGHT,
+                active: false,
+                middleStartTime: null,
+                hasHitBall: false
+            },
+            robot: {
+                x: canvas.width - PADDLE_WIDTH - 20,
+                y: canvas.height / 2 - PADDLE_HEIGHT / 2,
+                width: PADDLE_WIDTH,
+                height: PADDLE_HEIGHT,
+                speed: PADDLE_SPEED * 0.7
+            },
+            playerScore: 0,
+            robotScore: 0,
+            gameOver: false,
+            paused: false,
+            mouseX: 0,
+            mouseY: 0,
+            isMousePressed: false,
+            isTouching: false
+        };
+
+        // Input handling
+        document.addEventListener('mousemove', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            game.mouseX = e.clientX - rect.left;
+            game.mouseY = e.clientY - rect.top;
+        });
+
+        document.addEventListener('mousedown', () => {
+            game.isMousePressed = true;
+            game.player.active = true;
+            game.player.middleStartTime = null;
+        });
+
+        document.addEventListener('mouseup', () => {
+            game.isMousePressed = false;
+            game.player.active = false;
+            game.player.middleStartTime = null;
+        });
+
+        document.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            game.isTouching = true;
+            game.player.active = true;
+            game.player.middleStartTime = null;
+            const rect = canvas.getBoundingClientRect();
+            const touch = e.touches[0];
+            game.mouseX = touch.clientX - rect.left;
+            game.mouseY = touch.clientY - rect.top;
+        });
+
+        document.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const touch = e.touches[0];
+            game.mouseX = touch.clientX - rect.left;
+            game.mouseY = touch.clientY - rect.top;
+        });
+
+        document.addEventListener('touchend', (e) => {
+            e.preventDefault();
+            game.isTouching = false;
+            game.player.active = false;
+            game.player.middleStartTime = null;
+        });
+
+        // Game logic functions
+        function updatePlayerPaddle() {
+            if (game.player.active) {
+                let newY = game.mouseY - game.player.height / 2;
+                newY = Math.max(0, Math.min(newY, canvas.height - game.player.height));
+                game.player.y = newY;
+
+                let newX = game.mouseX - game.player.width / 2;
+                
+                // Can cross middle line only if has hit ball before
+                const middleLine = canvas.width / 2;
+                if (game.player.hasHitBall) {
+                    // Can move anywhere
+                    newX = Math.max(0, Math.min(newX, canvas.width - game.player.width));
+                } else {
+                    // Can only be on left side (before middle)
+                    newX = Math.max(0, Math.min(newX, middleLine - game.player.width));
+                }
+                game.player.x = newX;
+
+                // Check if paddle is in the middle
+                const isInMiddle = Math.abs(game.player.y - (canvas.height / 2 - PADDLE_HEIGHT / 2)) < 30;
+                if (isInMiddle && !game.player.hasHitBall) {
+                    if (!game.player.middleStartTime) {
+                        game.player.middleStartTime = Date.now();
+                    } else if (Date.now() - game.player.middleStartTime > MIDDLE_TIME_THRESHOLD) {
+                        game.robotScore++;
+                        document.getElementById('robotScore').textContent = game.robotScore;
+                        messageDisplay.textContent = 'Robot Scores! (Paddle in middle too long)';
+                        setTimeout(() => {
+                            messageDisplay.textContent = '';
+                            resetPuck();
+                        }, 1500);
+                        game.player.middleStartTime = null;
+                    }
+                } else {
+                    game.player.middleStartTime = null;
+                }
+            }
+        }
+
+
+
+        function updateRobotPaddle() {
+            const robotCenter = game.robot.y + game.robot.height / 2;
+            const puckCenter = game.puck.y;
+
+            if (puckCenter < robotCenter - 10) {
+                game.robot.y -= game.robot.speed;
+            } else if (puckCenter > robotCenter + 10) {
+                game.robot.y += game.robot.speed;
+            }
+
+            game.robot.y = Math.max(0, Math.min(game.robot.y, canvas.height - game.robot.height));
+        }
+
+        function updatePuck() {
+            game.puck.x += game.puck.vx;
+            game.puck.y += game.puck.vy;
+
+            // Top and bottom collision
+            if (game.puck.y - game.puck.radius < 0 || game.puck.y + game.puck.radius > canvas.height) {
+                game.puck.vy = -game.puck.vy;
+                game.puck.y = Math.max(game.puck.radius, Math.min(game.puck.y, canvas.height - game.puck.radius));
+            }
+
+            // Player paddle collision
+            if (game.player.active && checkPaddleCollision(game.puck, game.player)) {
+                game.puck.vx = Math.abs(game.puck.vx) + 1;
+                game.puck.x = game.player.x + game.player.width + game.puck.radius;
+                const deltaY = game.puck.y - (game.player.y + game.player.height / 2);
+                game.puck.vy += deltaY * 0.1;
+                game.player.hasHitBall = true;
+            }
+
+            // Robot paddle collision
+            if (checkPaddleCollision(game.puck, game.robot)) {
+                game.puck.vx = -Math.abs(game.puck.vx) - 1;
+                game.puck.x = game.robot.x - game.puck.radius;
+                const deltaY = game.puck.y - (game.robot.y + game.robot.height / 2);
+                game.puck.vy += deltaY * 0.1;
+            }
+
+            // Left side goal (robot scores)
+            if (game.puck.x < 0 && !game.puck.scored) {
+                game.puck.scored = true;
+                game.robotScore++;
+                document.getElementById('robotScore').textContent = game.robotScore;
+                messageDisplay.textContent = 'Robot Scores!';
+                checkGameOver();
+                if (!game.gameOver) {
+                    setTimeout(() => {
+                        messageDisplay.textContent = '';
+                        resetPuck();
+                    }, 1500);
+                }
+            }
+
+            // Right side goal (player scores)
+            if (game.puck.x > canvas.width && !game.puck.scored) {
+                game.puck.scored = true;
+                game.playerScore++;
+                document.getElementById('playerScore').textContent = game.playerScore;
+                messageDisplay.textContent = 'Player Scores!';
+                checkGameOver();
+                if (!game.gameOver) {
+                    setTimeout(() => {
+                        messageDisplay.textContent = '';
+                        resetPuck();
+                    }, 1500);
+                }
+            }
+
+            // Max speed cap
+            const maxSpeed = 12;
+            if (Math.abs(game.puck.vx) > maxSpeed) game.puck.vx = maxSpeed * Math.sign(game.puck.vx);
+            if (Math.abs(game.puck.vy) > maxSpeed) game.puck.vy = maxSpeed * Math.sign(game.puck.vy);
+        }
+
+        function checkPaddleCollision(puck, paddle) {
+            return puck.x - puck.radius < paddle.x + paddle.width &&
+                   puck.x + puck.radius > paddle.x &&
+                   puck.y - puck.radius < paddle.y + paddle.height &&
+                   puck.y + puck.radius > paddle.y;
+        }
+
+        function resetPuck() {
+            game.puck.x = canvas.width / 2;
+            game.puck.y = canvas.height / 2;
+            game.puck.vx = (Math.random() > 0.5 ? 1 : -1) * 5;
+            game.puck.vy = (Math.random() > 0.5 ? 1 : -1) * 3;
+            game.puck.scored = false;
+            game.player.middleStartTime = null;
+            game.player.hasHitBall = false;
+        }
+
+        function checkGameOver() {
+            if (game.playerScore >= WINNING_SCORE) {
+                game.gameOver = true;
+                messageDisplay.textContent = 'PLAYER WINS! Restarting...';
+                setTimeout(restartGame, 3000);
+            } else if (game.robotScore >= WINNING_SCORE) {
+                game.gameOver = true;
+                messageDisplay.textContent = 'ROBOT WINS! Restarting...';
+                setTimeout(restartGame, 3000);
+            }
+        }
+
+        function restartGame() {
+            game.playerScore = 0;
+            game.robotScore = 0;
+            game.gameOver = false;
+            game.player.active = false;
+            game.player.middleStartTime = null;
+            document.getElementById('playerScore').textContent = '0';
+            document.getElementById('robotScore').textContent = '0';
+            messageDisplay.textContent = '';
+            resetPuck();
+        }
+
+        function draw() {
+            // Clear canvas
+            ctx.fillStyle = '#1a1a1a';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Draw center line
+            ctx.strokeStyle = '#444';
+            ctx.setLineDash([10, 10]);
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2, 0);
+            ctx.lineTo(canvas.width / 2, canvas.height);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Draw goal areas
+            ctx.fillStyle = 'rgba(255, 0, 0, 0.1)';
+            ctx.fillRect(0, 0, 50, canvas.height);
+            ctx.fillStyle = 'rgba(0, 255, 0, 0.1)';
+            ctx.fillRect(canvas.width - 50, 0, 50, canvas.height);
+
+            // Draw puck
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.arc(game.puck.x, game.puck.y, game.puck.radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Draw player paddle (only if active)
+            if (game.player.active) {
+                ctx.fillStyle = '#00ff00';
+                ctx.fillRect(game.player.x, game.player.y, game.player.width, game.player.height);
+                ctx.strokeStyle = '#00aa00';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(game.player.x, game.player.y, game.player.width, game.player.height);
+            }
+
+            // Draw robot paddle
+            ctx.fillStyle = '#ff00ff';
+            ctx.fillRect(game.robot.x, game.robot.y, game.robot.width, game.robot.height);
+            ctx.strokeStyle = '#aa00aa';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(game.robot.x, game.robot.y, game.robot.width, game.robot.height);
+
+            // Draw paddle middle indicator (circle) if player paddle is active
+            if (game.player.active) {
+                const paddleCenter = game.player.y + game.player.height / 2;
+                const containerCenter = canvas.height / 2;
+                ctx.fillStyle = 'rgba(0, 255, 0, 0.3)';
+                ctx.beginPath();
+                ctx.arc(game.player.x + game.player.width / 2, containerCenter, 30, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        function gameLoop() {
+            if (!game.gameOver && game.player.active) {
+                updatePlayerPaddle();
+                updateRobotPaddle();
+                updatePuck();
+            } else if (!game.gameOver) {
+                updateRobotPaddle();
+                updatePuck();
+            }
+
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Start the game
+        messageDisplay.textContent = 'Use MOUSE / TOUCH to control paddle';
+        setTimeout(() => {
+            messageDisplay.textContent = '';
+        }, 3000);
+        
+        gameLoop();
+    </script>
+</body>
+</html>
